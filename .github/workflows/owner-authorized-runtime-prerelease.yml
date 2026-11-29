@@ -1,0 +1,127 @@
+name: Owner-Authorized Runtime Pre-release
+
+# Manual, owner-triggered publication of an already-proven runtime image as a
+# GitHub pre-release. Automatic publication stays disabled (#292, Stage45
+# NO_GO): this workflow never runs on push, never builds anything, and only
+# republishes the archive produced by the successful Image Provenance run of
+# that exact main revision, after re-verifying its digest and image labels.
+# Triggering it with the confirmation phrase is the owner's release
+# authorization for that one revision. It is not a container-registry
+# publication, production deployment or physical-PC validation.
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 'Full 40-character runtime main commit SHA'
+        required: true
+        type: string
+      archive_sha256:
+        description: 'Expected SHA-256 of the image archive (from the provenance run)'
+        required: true
+        type: string
+      confirm:
+        description: 'Type exactly: PUBLISH runtime-<revision> AS PRERELEASE'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: owner-authorized-runtime-prerelease
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      REVISION: ${{ inputs.revision }}
+      EXPECTED_SHA256: ${{ inputs.archive_sha256 }}
+      CONFIRM: ${{ inputs.confirm }}
+      IMAGE_NAME: aetheris-ai-runtime
+    steps:
+      - name: Validate inputs and authorization phrase
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "revision must be a full lowercase SHA"; exit 1; }
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "archive_sha256 must be 64 lowercase hex"; exit 1; }
+          test "$CONFIRM" = "PUBLISH runtime-${REVISION} AS PRERELEASE" || { echo "confirmation phrase mismatch"; exit 1; }
+
+      - name: Require a main revision with a successful Image Provenance push run
+        shell: bash
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/$REPO/compare/${REVISION}...main" --jq .status)"
+          case "$status" in identical|ahead) ;; *) echo "revision is not on main (compare=$status)"; exit 1;; esac
+          run_id="$(gh api "repos/$REPO/actions/workflows/ai-runtime-image-provenance.yml/runs?head_sha=${REVISION}&event=push&branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          test -n "$run_id" || { echo "no successful provenance push run for $REVISION"; exit 1; }
+          echo "PROVENANCE_RUN=$run_id" >> "$GITHUB_ENV"
+
+      - name: Refuse to overwrite an existing tag or release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh api "repos/$REPO/git/ref/tags/runtime-${REVISION}" >/dev/null 2>&1; then
+            echo "tag runtime-${REVISION} already exists"; exit 1
+          fi
+
+      - name: Download and verify the proven archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="${IMAGE_NAME}-${REVISION}.tar.gz"
+          mkdir -p dist
+          gh run download "$PROVENANCE_RUN" --repo "$REPO" --name "ai-runtime-image-${REVISION}" --dir dist
+          test -f "dist/$archive"
+          actual="$(sha256sum "dist/$archive" | awk '{print $1}')"
+          test "$actual" = "$EXPECTED_SHA256" || { echo "digest mismatch: $actual"; exit 1; }
+          gzip -dc "dist/$archive" | docker load
+          image="${IMAGE_NAME}:${REVISION}"
+          test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$REVISION"
+          test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.source"}}')" = "https://github.com/$REPO"
+          test "$(docker image inspect "$image" --format '{{index .Config.Labels "io.aetheris.evidence-class"}}')" = "HOSTED_RUNTIME_ARTIFACT"
+          (cd dist && sha256sum "$archive" > "${archive}.sha256")
+          docker image inspect "$image" --format '{{.Id}}' > dist/runtime-image-id.txt
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          rev = os.environ['REVISION']
+          record = {
+              'repository': os.environ['REPO'],
+              'revision': rev,
+              'release_tag': f'runtime-{rev}',
+              'archive': f"{os.environ['IMAGE_NAME']}-{rev}.tar.gz",
+              'archive_sha256': os.environ['EXPECTED_SHA256'],
+              'image_id': Path('dist/runtime-image-id.txt').read_text().strip(),
+              'provenance_run': f"https://github.com/{os.environ['REPO']}/actions/runs/{os.environ['PROVENANCE_RUN']}",
+              'publication_run': f"https://github.com/{os.environ['REPO']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+              'publication_actor': os.environ['GITHUB_ACTOR'],
+              'owner_release_authorization': 'workflow_dispatch with confirmation phrase',
+              'prerelease': True,
+              'truth_boundary': 'GitHub pre-release asset of a hosted runtime image only. Not a container-registry publication, production deployment, Stage45 GO or physical owner-PC validation.',
+          }
+          Path('dist/runtime-prerelease-authorization.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+          PY
+
+      - name: Publish pre-release
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="${IMAGE_NAME}-${REVISION}.tar.gz"
+          gh release create "runtime-${REVISION}" \
+            --repo "$REPO" \
+            --target "$REVISION" \
+            --title "Aetheris AI Runtime ${REVISION}" \
+            --notes "Owner-authorized pre-release of the hosted AI runtime image for ${REPO}@${REVISION}, republished from Image Provenance run ${PROVENANCE_RUN} after digest and label verification. Not a container-registry publication, production deployment or Stage45 GO." \
+            --prerelease \
+            "dist/$archive" \
+            "dist/${archive}.sha256" \
+            dist/runtime-image-id.txt \
+            dist/runtime-prerelease-authorization.json
