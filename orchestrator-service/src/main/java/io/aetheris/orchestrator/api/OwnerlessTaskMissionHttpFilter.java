@@ -12,23 +12,41 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 /**
- * Temporary SaaS safety containment: task and mission API requests cannot
- * be authorized without verified principal/project binding. In the current
- * runtime both the principal and durable task ownership are absent.
+ * Task and mission HTTP boundary (issue #23, practical scope).
  *
- * This is an unconditional HTTP boundary: no JWT-shaped string, supplied
- * owner header, API key, tenant query parameter or environment toggle can
- * bypass it. Internal service operations are NOT changed by this filter.
+ * Every task/mission request must carry exactly one Platform Identity bearer
+ * token that {@link OwnerTokenVerifier} independently verifies, with
+ * {@code orchestrator:read} for GET/HEAD and {@code orchestrator:write}
+ * otherwise. The verified uid is handed to the controllers, which scope every
+ * query by it. Supplied owner/user headers, API keys and query parameters are
+ * never trusted. Anything else (no verifier, missing, malformed, forged,
+ * expired, wrong audience or scope) gets the same non-leaking 404 as before.
  *
- * Remove only in the same reviewed change that demonstrates genuine
- * independent runtime authentication, persistent ownership, historic
- * ownerless record policy and two-tenant regression tests.
+ * Constructed without a verifier (tests, or no secret configured), the
+ * filter keeps the previous unconditional containment. Internal service
+ * operations are not affected. Historic ownerless tasks stay invisible
+ * because the controllers only read rows bound to the verified uid.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
+    /** Request attribute holding the verified owner uid (a {@code Long}). */
+    public static final String VERIFIED_OWNER_UID = OwnerlessTaskMissionHttpFilter.class.getName() + ".ownerUid";
     private static final String TASK_ROOT = "/api/orchestrator/tasks";
     private static final String MISSION_ROOT = "/api/orchestrator/missions";
+
+    private final OwnerTokenVerifier verifier;
+
+    /** Unconditional containment: every protected request is denied. */
+    public OwnerlessTaskMissionHttpFilter() {
+        this.verifier = null;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public OwnerlessTaskMissionHttpFilter(org.springframework.beans.factory.ObjectProvider<OwnerTokenVerifier> verifier) {
+        OwnerTokenVerifier available = verifier.getIfAvailable();
+        this.verifier = available != null && available.enabled() ? available : null;
+    }
 
     static boolean isProtected(String path) {
         return boundary(path, TASK_ROOT) || boundary(path, MISSION_ROOT);
@@ -58,11 +76,36 @@ public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
         if (isProtected(request.getServletPath())
                 || isProtected(request.getPathInfo())
                 || isProtected(contextRelative)) {
+            Long ownerUid = verifiedOwner(request);
+            if (ownerUid == null) {
+                response.setHeader("Cache-Control", "no-store");
+                response.setHeader("X-Content-Type-Options", "nosniff");
+                response.sendError(HttpServletResponse.SC_NOT_FOUND);
+                return;
+            }
+            request.setAttribute(VERIFIED_OWNER_UID, ownerUid);
             response.setHeader("Cache-Control", "no-store");
-            response.setHeader("X-Content-Type-Options", "nosniff");
-            response.sendError(HttpServletResponse.SC_NOT_FOUND);
-            return;
         }
         chain.doFilter(request, response);
+    }
+
+    private Long verifiedOwner(HttpServletRequest request) {
+        if (verifier == null) {
+            return null;
+        }
+        java.util.Enumeration<String> values = request.getHeaders("Authorization");
+        if (values == null || !values.hasMoreElements()) {
+            return null;
+        }
+        String header = values.nextElement();
+        if (values.hasMoreElements() || header == null || !header.startsWith("Bearer ")) {
+            return null; // exactly one bearer credential
+        }
+        String required = "GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())
+            ? "orchestrator:read" : "orchestrator:write";
+        return verifier.verify(header.substring("Bearer ".length()).trim())
+            .filter(owner -> owner.scopes().contains(required))
+            .map(OwnerTokenVerifier.VerifiedOwner::uid)
+            .orElse(null);
     }
 }

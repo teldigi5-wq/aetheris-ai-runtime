@@ -106,7 +106,9 @@ class TaskOwnerScopedRepositoryIntegrationTest {
     }
 
     @Test
-    void ownerFieldsAreDatabaseReadOnlyAndCannotBeSetViaEntityMutators() {
+    void ownerFieldsAreNeverUpdatableAndHaveNoPublicMutators() {
+        // Issue #23 practical scope: uid and verification time are written once
+        // at creation from a verified token; tenant/project stay database-origin.
         for (String fieldName : List.of("ownerIdentityUid", "ownerTenantKey",
                 "ownerProjectKey", "ownerVerifiedAt")) {
             Field field;
@@ -114,11 +116,25 @@ class TaskOwnerScopedRepositoryIntegrationTest {
             catch (NoSuchFieldException error) { throw new AssertionError(error); }
             Column column = field.getAnnotation(Column.class);
             assertThat(column).isNotNull();
-            assertThat(column.insertable()).isFalse();
+            boolean writeOnce = fieldName.equals("ownerIdentityUid") || fieldName.equals("ownerVerifiedAt");
+            assertThat(column.insertable()).isEqualTo(writeOnce);
             assertThat(column.updatable()).isFalse();
             assertThatThrownBy(() -> TaskEntity.class.getMethod(
                 "set" + Character.toUpperCase(fieldName.charAt(0)) + fieldName.substring(1),
                 field.getType())).isInstanceOf(NoSuchMethodException.class);
         }
+    }
+
+    @Test
+    void verifiedOwnerBindingIsPackagePrivateAndImmutable() throws Exception {
+        java.lang.reflect.Method bind = TaskEntity.class.getDeclaredMethod("bindVerifiedOwner", long.class);
+        assertThat(java.lang.reflect.Modifier.isPublic(bind.getModifiers())).isFalse();
+        TaskEntity task = new TaskEntity(java.util.UUID.randomUUID(), "t", "c",
+            io.aetheris.orchestrator.policy.OperationMode.BALANCED);
+        task.bindVerifiedOwner(42L);
+        assertThatThrownBy(() -> task.bindVerifiedOwner(43L)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new TaskEntity(java.util.UUID.randomUUID(), "t", "c",
+            io.aetheris.orchestrator.policy.OperationMode.BALANCED).bindVerifiedOwner(0L))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

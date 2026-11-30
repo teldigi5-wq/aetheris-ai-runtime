@@ -41,6 +41,36 @@ public class TaskService {
     }
 
     public List<TaskEntity> recent() { return repository.findTop50ByOrderByUpdatedAtDesc(); }
+
+    /** Creates a task bound to the verified HTTP caller. */
+    public TaskEntity createOwned(CreateTaskRequest request, long ownerUid) {
+        OperationMode mode = request.mode() == null ? OperationMode.BALANCED : request.mode();
+        TaskEntity task = new TaskEntity(UUID.randomUUID(), request.title(), request.command(), mode);
+        task.bindVerifiedOwner(ownerUid);
+        TaskEntity saved = repository.save(task);
+        eventStream.publish(event(saved, null, "Task queued", Map.of("mode", mode.name())));
+        return saved;
+    }
+
+    public List<TaskEntity> recentOwned(long ownerUid) {
+        return repository.findTop50ByOwnerIdentityUidAndOwnerVerifiedAtIsNotNullOrderByUpdatedAtDesc(ownerUid);
+    }
+
+    /** Same 404 for "does not exist", "historic ownerless" and "someone else's". */
+    public TaskEntity getOwned(UUID id, long ownerUid) {
+        return repository.findByIdAndOwnerIdentityUidAndOwnerVerifiedAtIsNotNull(id, ownerUid)
+            .orElseThrow(() -> new NoSuchElementException("Unknown task: " + id));
+    }
+
+    public boolean isOwnedBy(UUID id, long ownerUid) {
+        return repository.findByIdAndOwnerIdentityUidAndOwnerVerifiedAtIsNotNull(id, ownerUid).isPresent();
+    }
+
+    @Transactional
+    public TaskEntity transitionOwned(UUID id, TaskTransitionRequest request, long ownerUid) {
+        getOwned(id, ownerUid);
+        return transition(id, request);
+    }
     public TaskEntity getRequired(UUID id) { return repository.findById(id).orElseThrow(() -> new NoSuchElementException("Unknown task: " + id)); }
 
     @Transactional

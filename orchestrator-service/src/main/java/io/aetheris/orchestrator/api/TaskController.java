@@ -7,7 +7,9 @@ import io.aetheris.orchestrator.task.TaskEventStreamService;
 import io.aetheris.orchestrator.task.TaskService;
 import io.aetheris.orchestrator.task.TaskTransitionRequest;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,34 +35,39 @@ public class TaskController {
     }
 
     @PostMapping
-    public TaskEntity create(@Valid @RequestBody CreateTaskRequest request) {
-        return tasks.create(request);
+    public TaskEntity create(@Valid @RequestBody CreateTaskRequest request, HttpServletRequest http) {
+        return tasks.createOwned(request, VerifiedOwner.uid(http));
     }
 
     @GetMapping
-    public List<TaskEntity> recent() {
-        return tasks.recent();
+    public List<TaskEntity> recent(HttpServletRequest http) {
+        return tasks.recentOwned(VerifiedOwner.uid(http));
     }
 
     @GetMapping("/{id}")
-    public TaskEntity get(@PathVariable UUID id) {
-        return tasks.getRequired(id);
+    public TaskEntity get(@PathVariable UUID id, HttpServletRequest http) {
+        return tasks.getOwned(id, VerifiedOwner.uid(http));
     }
 
     @PostMapping("/{id}/transition")
-    public TaskEntity transition(@PathVariable UUID id, @Valid @RequestBody TaskTransitionRequest request) {
-        return tasks.transition(id, request);
+    public TaskEntity transition(@PathVariable UUID id, @Valid @RequestBody TaskTransitionRequest request,
+                                 HttpServletRequest http) {
+        return tasks.transitionOwned(id, request, VerifiedOwner.uid(http));
     }
 
     @GetMapping("/{id}/events/history")
-    public List<TaskEvent> history(@PathVariable UUID id) {
-        tasks.getRequired(id);
+    public List<TaskEvent> history(@PathVariable UUID id, HttpServletRequest http) {
+        tasks.getOwned(id, VerifiedOwner.uid(http));
         return streams.history(id);
     }
 
     @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter events(@PathVariable UUID id) {
-        tasks.getRequired(id);
+    public ResponseEntity<SseEmitter> events(@PathVariable UUID id, HttpServletRequest http) {
+        // Plain 404 (no problem body): the stream's media type cannot carry one.
+        if (!(http.getAttribute(OwnerlessTaskMissionHttpFilter.VERIFIED_OWNER_UID) instanceof Long uid)
+                || !tasks.isOwnedBy(id, uid)) {
+            return ResponseEntity.notFound().build();
+        }
         SseEmitter emitter = streams.subscribe(id);
         try {
             for (TaskEvent event : streams.history(id)) {
@@ -71,6 +78,6 @@ public class TaskController {
         } catch (IOException exception) {
             emitter.completeWithError(exception);
         }
-        return emitter;
+        return ResponseEntity.ok(emitter);
     }
 }
