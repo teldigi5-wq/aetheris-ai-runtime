@@ -43,15 +43,17 @@ public class TaskEntity {
     private Instant updatedAt;
 
     /**
-     * Database-origin ownership metadata only. Legacy and internal tasks
-     * remain NULL/unbound. No HTTP caller or unverified service path may
-     * assign or reassign these fields; an independently authenticated write
-     * transaction and approved migration are required in a future change.
+     * Ownership metadata. Legacy and internal tasks remain NULL/unbound and
+     * are never readable over HTTP. The owner uid and verification time are
+     * written exactly once, at creation, from an independently verified
+     * Platform Identity token ({@link #bindVerifiedOwner}); they can never be
+     * reassigned (updatable = false). Tenant/project keys stay
+     * database-origin only (issue #23 practical scope has no tenancy).
      *
      * No public owner getters: serializing TaskEntity must not expose the
-     * ownership tuple while task/mission HTTP endpoints remain quarantined.
+     * ownership tuple.
      */
-    @Column(name = "owner_identity_uid", insertable = false, updatable = false)
+    @Column(name = "owner_identity_uid", updatable = false)
     private Long ownerIdentityUid;
 
     @Column(name = "owner_tenant_key", length = 96, insertable = false, updatable = false)
@@ -60,7 +62,7 @@ public class TaskEntity {
     @Column(name = "owner_project_key", length = 96, insertable = false, updatable = false)
     private String ownerProjectKey;
 
-    @Column(name = "owner_verified_at", insertable = false, updatable = false)
+    @Column(name = "owner_verified_at", updatable = false)
     private Instant ownerVerifiedAt;
 
     @Version
@@ -77,6 +79,14 @@ public class TaskEntity {
         this.state = TaskState.QUEUED;
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
+    }
+
+    /** Binds a new, not yet persisted task to a verified account. */
+    void bindVerifiedOwner(long uid) {
+        if (uid <= 0) throw new IllegalArgumentException("Owner uid must be positive");
+        if (ownerIdentityUid != null) throw new IllegalStateException("Task owner is immutable");
+        this.ownerIdentityUid = uid;
+        this.ownerVerifiedAt = Instant.now();
     }
 
     public UUID getId() { return id; }

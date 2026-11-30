@@ -33,4 +33,10 @@ public interface TaskRepository extends JpaRepository<TaskEntity, UUID> {
     /** Still data filtering only; not an authenticated list endpoint. */
     List<TaskEntity> findTop50ByOwnerIdentityUidAndOwnerTenantKeyAndOwnerProjectKeyAndOwnerVerifiedAtIsNotNullOrderByUpdatedAtDesc(
             long uid, String tenant, String project);
+
+    /** Owner-scoped list for the verified HTTP caller (issue #23 practical scope). */
+    List<TaskEntity> findTop50ByOwnerIdentityUidAndOwnerVerifiedAtIsNotNullOrderByUpdatedAtDesc(Long uid);
+
+    /** Owner-scoped lookup; unbound (historic) tasks never match. */
+    Optional<TaskEntity> findByIdAndOwnerIdentityUidAndOwnerVerifiedAtIsNotNull(UUID id, Long uid);
 }
