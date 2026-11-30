@@ -39,7 +39,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * missions. Unauthenticated, forged and mis-scoped requests, and historic
  * ownerless tasks, stay invisible behind a uniform non-leaking 404.
  */
-@SpringBootTest
+@SpringBootTest(classes = io.aetheris.orchestrator.AetherisOrchestratorApplication.class)
 class OwnerScopedTaskMissionApiTest {
     private static final String SECRET = randomSecret();
     private static final String ISSUER = "aetheris-identity";
