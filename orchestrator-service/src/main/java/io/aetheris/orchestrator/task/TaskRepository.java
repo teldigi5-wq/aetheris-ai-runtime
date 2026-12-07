@@ -39,4 +39,26 @@ public interface TaskRepository extends JpaRepository<TaskEntity, UUID> {
 
     /** Owner-scoped lookup; unbound (historic) tasks never match. */
     Optional<TaskEntity> findByIdAndOwnerIdentityUidAndOwnerVerifiedAtIsNotNull(UUID id, Long uid);
+
+    /** Organization scope: the org's tasks plus the caller's own pre-organization tasks. */
+    @org.springframework.data.jpa.repository.Query("""
+            select t from TaskEntity t
+             where t.ownerVerifiedAt is not null
+               and (t.ownerTenantKey = :tenant
+                    or (t.ownerTenantKey is null and t.ownerIdentityUid = :uid))
+             order by t.updatedAt desc
+            """)
+    List<TaskEntity> findVisibleInTenant(@org.springframework.data.repository.query.Param("uid") Long uid,
+                                         @org.springframework.data.repository.query.Param("tenant") String tenant,
+                                         org.springframework.data.domain.Pageable page);
+
+    @org.springframework.data.jpa.repository.Query("""
+            select t from TaskEntity t
+             where t.id = :id and t.ownerVerifiedAt is not null
+               and (t.ownerTenantKey = :tenant
+                    or (t.ownerTenantKey is null and t.ownerIdentityUid = :uid))
+            """)
+    Optional<TaskEntity> findVisibleInTenant(@org.springframework.data.repository.query.Param("id") UUID id,
+                                             @org.springframework.data.repository.query.Param("uid") Long uid,
+                                             @org.springframework.data.repository.query.Param("tenant") String tenant);
 }

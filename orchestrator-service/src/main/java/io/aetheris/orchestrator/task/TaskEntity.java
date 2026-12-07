@@ -47,8 +47,9 @@ public class TaskEntity {
      * are never readable over HTTP. The owner uid and verification time are
      * written exactly once, at creation, from an independently verified
      * Platform Identity token ({@link #bindVerifiedOwner}); they can never be
-     * reassigned (updatable = false). Tenant/project keys stay
-     * database-origin only (issue #23 practical scope has no tenancy).
+     * reassigned (updatable = false). The tenant key (org:<id>) is
+     * written once at creation from the token's organization; the project key
+     * stays database-origin only.
      *
      * No public owner getters: serializing TaskEntity must not expose the
      * ownership tuple.
@@ -56,7 +57,7 @@ public class TaskEntity {
     @Column(name = "owner_identity_uid", updatable = false)
     private Long ownerIdentityUid;
 
-    @Column(name = "owner_tenant_key", length = 96, insertable = false, updatable = false)
+    @Column(name = "owner_tenant_key", length = 96, updatable = false)
     private String ownerTenantKey;
 
     @Column(name = "owner_project_key", length = 96, insertable = false, updatable = false)
@@ -83,10 +84,23 @@ public class TaskEntity {
 
     /** Binds a new, not yet persisted task to a verified account. */
     void bindVerifiedOwner(long uid) {
+        bindVerifiedOwner(uid, null);
+    }
+
+    /** Binds a new task to a verified account and, optionally, its organization (org:<id>). */
+    void bindVerifiedOwner(long uid, String tenantKey) {
         if (uid <= 0) throw new IllegalArgumentException("Owner uid must be positive");
         if (ownerIdentityUid != null) throw new IllegalStateException("Task owner is immutable");
+        if (tenantKey != null && !tenantKey.matches("org:[1-9][0-9]{0,18}")) {
+            throw new IllegalArgumentException("Invalid tenant key");
+        }
         this.ownerIdentityUid = uid;
+        this.ownerTenantKey = tenantKey;
         this.ownerVerifiedAt = Instant.now();
+    }
+
+    boolean createdBy(long uid) {
+        return ownerIdentityUid != null && ownerIdentityUid == uid;
     }
 
     public UUID getId() { return id; }

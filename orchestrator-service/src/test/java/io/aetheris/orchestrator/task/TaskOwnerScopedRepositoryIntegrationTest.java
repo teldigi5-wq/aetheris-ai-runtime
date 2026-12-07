@@ -107,8 +107,8 @@ class TaskOwnerScopedRepositoryIntegrationTest {
 
     @Test
     void ownerFieldsAreNeverUpdatableAndHaveNoPublicMutators() {
-        // Issue #23 practical scope: uid and verification time are written once
-        // at creation from a verified token; tenant/project stay database-origin.
+        // Issue #23 practical scope + tenancy: uid, verification time and tenant
+        // key are written once at creation from a verified token; project stays database-origin.
         for (String fieldName : List.of("ownerIdentityUid", "ownerTenantKey",
                 "ownerProjectKey", "ownerVerifiedAt")) {
             Field field;
@@ -116,7 +116,7 @@ class TaskOwnerScopedRepositoryIntegrationTest {
             catch (NoSuchFieldException error) { throw new AssertionError(error); }
             Column column = field.getAnnotation(Column.class);
             assertThat(column).isNotNull();
-            boolean writeOnce = fieldName.equals("ownerIdentityUid") || fieldName.equals("ownerVerifiedAt");
+            boolean writeOnce = !fieldName.equals("ownerProjectKey"); // tenant key: org:<id> since tenancy PR 2
             assertThat(column.insertable()).isEqualTo(writeOnce);
             assertThat(column.updatable()).isFalse();
             assertThatThrownBy(() -> TaskEntity.class.getMethod(

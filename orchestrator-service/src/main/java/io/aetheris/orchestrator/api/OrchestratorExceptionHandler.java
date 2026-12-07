@@ -17,6 +17,11 @@ public class OrchestratorExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(io.aetheris.orchestrator.task.ForbiddenOperationException.class)
+    ProblemDetail forbidden(io.aetheris.orchestrator.task.ForbiddenOperationException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+    }
+
     @ExceptionHandler({IllegalStateException.class, IllegalArgumentException.class})
     ProblemDetail handleInvalidOperation(RuntimeException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
