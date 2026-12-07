@@ -36,36 +36,36 @@ public class TaskController {
 
     @PostMapping
     public TaskEntity create(@Valid @RequestBody CreateTaskRequest request, HttpServletRequest http) {
-        return tasks.createOwned(request, VerifiedOwner.uid(http));
+        return tasks.createFor(request, VerifiedOwner.caller(http));
     }
 
     @GetMapping
     public List<TaskEntity> recent(HttpServletRequest http) {
-        return tasks.recentOwned(VerifiedOwner.uid(http));
+        return tasks.recentVisible(VerifiedOwner.caller(http));
     }
 
     @GetMapping("/{id}")
     public TaskEntity get(@PathVariable UUID id, HttpServletRequest http) {
-        return tasks.getOwned(id, VerifiedOwner.uid(http));
+        return tasks.getVisible(id, VerifiedOwner.caller(http));
     }
 
     @PostMapping("/{id}/transition")
     public TaskEntity transition(@PathVariable UUID id, @Valid @RequestBody TaskTransitionRequest request,
                                  HttpServletRequest http) {
-        return tasks.transitionOwned(id, request, VerifiedOwner.uid(http));
+        return tasks.transitionVisible(id, request, VerifiedOwner.caller(http));
     }
 
     @GetMapping("/{id}/events/history")
     public List<TaskEvent> history(@PathVariable UUID id, HttpServletRequest http) {
-        tasks.getOwned(id, VerifiedOwner.uid(http));
+        tasks.getVisible(id, VerifiedOwner.caller(http));
         return streams.history(id);
     }
 
     @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> events(@PathVariable UUID id, HttpServletRequest http) {
         // Plain 404 (no problem body): the stream's media type cannot carry one.
-        if (!(http.getAttribute(OwnerlessTaskMissionHttpFilter.VERIFIED_OWNER_UID) instanceof Long uid)
-                || !tasks.isOwnedBy(id, uid)) {
+        if (!(http.getAttribute(OwnerlessTaskMissionHttpFilter.VERIFIED_OWNER_UID) instanceof Long)
+                || !tasks.isVisible(id, VerifiedOwner.caller(http))) {
             return ResponseEntity.notFound().build();
         }
         SseEmitter emitter = streams.subscribe(id);

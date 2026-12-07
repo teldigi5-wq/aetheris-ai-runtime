@@ -29,5 +29,17 @@ public class MissionService {
     public List<MissionMessageEntity> messagesOwned(UUID id,long ownerUid){requiredOwned(id,ownerUid);return messages.findTop200ByMissionIdOrderByCreatedAtAsc(id);}
     /** Only events of tasks the caller owns, even if a historic CSV lists others. */
     public List<TaskEvent> taskEventsOwned(UUID id,long ownerUid){MissionSessionEntity m=requiredOwned(id,ownerUid);return m.getTaskIds().stream().filter(taskId->tasks.isOwnedBy(taskId,ownerUid)).flatMap(taskId->events.history(taskId).stream()).sorted(Comparator.comparing(TaskEvent::timestamp)).toList();}
+
+    // Organization-aware variants (tenancy, platform #251); without a tenant key
+    // they fall back to the per-user methods above.
+    public MissionSessionView createFor(CreateMissionRequest r,io.aetheris.orchestrator.task.Caller c){if(c.tenantKey()==null)return createOwned(r,c.uid());if(r.title()==null||r.title().isBlank()||r.objective()==null||r.objective().isBlank())throw new IllegalArgumentException("Mission title and objective are required");MissionSessionEntity m=new MissionSessionEntity(UUID.randomUUID(),r.title().trim(),r.objective().trim());m.bindVerifiedOwner(c.uid(),c.tenantKey());return view(sessions.save(m));}
+    public List<MissionSessionView> recentVisible(io.aetheris.orchestrator.task.Caller c){if(c.tenantKey()==null)return recentOwned(c.uid());return sessions.findVisibleInTenant(c.uid(),c.tenantKey(),org.springframework.data.domain.PageRequest.of(0,100)).stream().map(this::view).toList();}
+    public MissionSessionEntity requiredVisible(UUID id,io.aetheris.orchestrator.task.Caller c){if(c.tenantKey()==null)return requiredOwned(id,c.uid());return sessions.findVisibleInTenant(id,c.uid(),c.tenantKey()).orElseThrow(()->new NoSuchElementException("Unknown mission: "+id));}
+    private MissionSessionEntity requiredChangeable(UUID id,io.aetheris.orchestrator.task.Caller c){MissionSessionEntity m=requiredVisible(id,c);if(!m.createdBy(c.uid())&&!c.manager())throw new io.aetheris.orchestrator.task.ForbiddenOperationException("Only the mission's creator or an organization admin can change it");return m;}
+    @Transactional public MissionSessionView attachVisible(UUID id,UUID taskId,io.aetheris.orchestrator.task.Caller c){tasks.getVisible(taskId,c);MissionSessionEntity m=requiredChangeable(id,c);m.attach(taskId);return view(sessions.save(m));}
+    @Transactional public MissionSessionView statusVisible(UUID id,MissionStatus status,io.aetheris.orchestrator.task.Caller c){MissionSessionEntity m=requiredChangeable(id,c);m.status(status);return view(sessions.save(m));}
+    public MissionMessageEntity messageVisible(UUID id,MissionMessageRequest r,io.aetheris.orchestrator.task.Caller c){requiredVisible(id,c);if(r.taskId()!=null)tasks.getVisible(r.taskId(),c);return message(id,r);}
+    public List<MissionMessageEntity> messagesVisible(UUID id,io.aetheris.orchestrator.task.Caller c){requiredVisible(id,c);return messages.findTop200ByMissionIdOrderByCreatedAtAsc(id);}
+    public List<TaskEvent> taskEventsVisible(UUID id,io.aetheris.orchestrator.task.Caller c){MissionSessionEntity m=requiredVisible(id,c);return m.getTaskIds().stream().filter(taskId->tasks.isVisible(taskId,c)).flatMap(taskId->events.history(taskId).stream()).sorted(Comparator.comparing(TaskEvent::timestamp)).toList();}
     private MissionSessionView view(MissionSessionEntity m){return new MissionSessionView(m.getId(),m.getTitle(),m.getObjective(),m.getStatus(),m.getTaskIds(),m.getCreatedAt(),m.getUpdatedAt(),"/api/orchestrator/live/events");}
 }

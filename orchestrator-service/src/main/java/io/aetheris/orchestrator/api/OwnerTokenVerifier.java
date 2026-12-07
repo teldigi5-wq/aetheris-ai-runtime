@@ -60,8 +60,13 @@ public class OwnerTokenVerifier {
     private static final Pattern PLACEHOLDER = Pattern.compile("(?i)(change-me|test-only|ci-secret|example|placeholder)");
 
     /** A verified account and the scopes signed into its token. */
-    public record VerifiedOwner(long uid, Set<String> scopes) {
+    public record VerifiedOwner(long uid, Set<String> scopes, Long organization, String organizationRole) {
+        public VerifiedOwner(long uid, Set<String> scopes) {
+            this(uid, scopes, null, null);
+        }
     }
+
+    private static final Set<String> ORG_ROLES = Set.of("OWNER", "ADMIN", "MEMBER");
 
     private final String mode;
     private final SecretKey hmacKey;
@@ -240,7 +245,18 @@ public class OwnerTokenVerifier {
         }
         Set<String> scopes = raw.stream().map(String.class::cast)
             .map(s -> s.toLowerCase(Locale.ROOT)).collect(Collectors.toUnmodifiableSet());
-        return Optional.of(new VerifiedOwner(verifiedUid, scopes));
+        // Optional active organization (tenancy, platform #489): positive integral
+        // org plus a known orgRole, or neither. Anything else is rejected.
+        Object org = claims.get("org");
+        Object orgRole = claims.get("orgRole");
+        if (org == null && orgRole == null) {
+            return Optional.of(new VerifiedOwner(verifiedUid, scopes));
+        }
+        long organization = org instanceof Integer i ? i.longValue() : org instanceof Long l ? l : -1L;
+        if (organization <= 0 || !(orgRole instanceof String role) || !ORG_ROLES.contains(role)) {
+            return Optional.empty();
+        }
+        return Optional.of(new VerifiedOwner(verifiedUid, scopes, organization, role));
     }
 
     private static PublicKey rsa(String base64) {

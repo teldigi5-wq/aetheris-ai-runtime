@@ -32,6 +32,8 @@ import java.io.IOException;
 public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
     /** Request attribute holding the verified owner uid (a {@code Long}). */
     public static final String VERIFIED_OWNER_UID = OwnerlessTaskMissionHttpFilter.class.getName() + ".ownerUid";
+    /** Request attribute holding the verified owner's organization (VerifiedOwner record). */
+    public static final String VERIFIED_OWNER = OwnerlessTaskMissionHttpFilter.class.getName() + ".owner";
     private static final String TASK_ROOT = "/api/orchestrator/tasks";
     private static final String MISSION_ROOT = "/api/orchestrator/missions";
 
@@ -76,7 +78,8 @@ public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
         if (isProtected(request.getServletPath())
                 || isProtected(request.getPathInfo())
                 || isProtected(contextRelative)) {
-            Long ownerUid = verifiedOwner(request);
+            OwnerTokenVerifier.VerifiedOwner owner = verifiedOwner(request);
+            Long ownerUid = owner == null ? null : owner.uid();
             if (ownerUid == null) {
                 response.setHeader("Cache-Control", "no-store");
                 response.setHeader("X-Content-Type-Options", "nosniff");
@@ -84,12 +87,13 @@ public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
                 return;
             }
             request.setAttribute(VERIFIED_OWNER_UID, ownerUid);
+            request.setAttribute(VERIFIED_OWNER, owner);
             response.setHeader("Cache-Control", "no-store");
         }
         chain.doFilter(request, response);
     }
 
-    private Long verifiedOwner(HttpServletRequest request) {
+    private OwnerTokenVerifier.VerifiedOwner verifiedOwner(HttpServletRequest request) {
         if (verifier == null) {
             return null;
         }
@@ -105,7 +109,6 @@ public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
             ? "orchestrator:read" : "orchestrator:write";
         return verifier.verify(header.substring("Bearer ".length()).trim())
             .filter(owner -> owner.scopes().contains(required))
-            .map(OwnerTokenVerifier.VerifiedOwner::uid)
             .orElse(null);
     }
 }

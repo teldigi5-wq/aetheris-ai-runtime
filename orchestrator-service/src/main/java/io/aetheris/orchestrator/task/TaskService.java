@@ -44,9 +44,14 @@ public class TaskService {
 
     /** Creates a task bound to the verified HTTP caller. */
     public TaskEntity createOwned(CreateTaskRequest request, long ownerUid) {
+        return createFor(request, new Caller(ownerUid, null, false));
+    }
+
+    /** Creates a task bound to the caller and, if it has one, its organization. */
+    public TaskEntity createFor(CreateTaskRequest request, Caller caller) {
         OperationMode mode = request.mode() == null ? OperationMode.BALANCED : request.mode();
         TaskEntity task = new TaskEntity(UUID.randomUUID(), request.title(), request.command(), mode);
-        task.bindVerifiedOwner(ownerUid);
+        task.bindVerifiedOwner(caller.uid(), caller.tenantKey());
         TaskEntity saved = repository.save(task);
         eventStream.publish(event(saved, null, "Task queued", Map.of("mode", mode.name())));
         return saved;
@@ -69,6 +74,35 @@ public class TaskService {
     @Transactional
     public TaskEntity transitionOwned(UUID id, TaskTransitionRequest request, long ownerUid) {
         getOwned(id, ownerUid);
+        return transition(id, request);
+    }
+
+    // Organization-aware variants (tenancy, platform #251). Without a tenant key
+    // they behave exactly like the per-user methods above.
+    public List<TaskEntity> recentVisible(Caller caller) {
+        if (caller.tenantKey() == null) return recentOwned(caller.uid());
+        return repository.findVisibleInTenant(caller.uid(), caller.tenantKey(),
+            org.springframework.data.domain.PageRequest.of(0, 50));
+    }
+
+    public TaskEntity getVisible(UUID id, Caller caller) {
+        if (caller.tenantKey() == null) return getOwned(id, caller.uid());
+        return repository.findVisibleInTenant(id, caller.uid(), caller.tenantKey())
+            .orElseThrow(() -> new NoSuchElementException("Unknown task: " + id));
+    }
+
+    public boolean isVisible(UUID id, Caller caller) {
+        if (caller.tenantKey() == null) return isOwnedBy(id, caller.uid());
+        return repository.findVisibleInTenant(id, caller.uid(), caller.tenantKey()).isPresent();
+    }
+
+    /** Visible members may read; only the creator or an org OWNER/ADMIN changes a task. */
+    @Transactional
+    public TaskEntity transitionVisible(UUID id, TaskTransitionRequest request, Caller caller) {
+        TaskEntity task = getVisible(id, caller);
+        if (!task.createdBy(caller.uid()) && !caller.manager()) {
+            throw new ForbiddenOperationException("Only the task's creator or an organization admin can change it");
+        }
         return transition(id, request);
     }
     public TaskEntity getRequired(UUID id) { return repository.findById(id).orElseThrow(() -> new NoSuchElementException("Unknown task: " + id)); }
