@@ -38,16 +38,31 @@ public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
     private static final String MISSION_ROOT = "/api/orchestrator/missions";
 
     private final OwnerTokenVerifier verifier;
+    // Instant logout on the direct port. Required whenever owner tokens are
+    // accepted; only test constructors may leave it null.
+    private final SessionCutoffLookup cutoffs;
 
     /** Unconditional containment: every protected request is denied. */
     public OwnerlessTaskMissionHttpFilter() {
         this.verifier = null;
+        this.cutoffs = null;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    public OwnerlessTaskMissionHttpFilter(org.springframework.beans.factory.ObjectProvider<OwnerTokenVerifier> verifier) {
+    public OwnerlessTaskMissionHttpFilter(org.springframework.beans.factory.ObjectProvider<OwnerTokenVerifier> verifier,
+                                          org.springframework.beans.factory.ObjectProvider<SessionCutoffLookup> cutoffs) {
         OwnerTokenVerifier available = verifier.getIfAvailable();
         this.verifier = available != null && available.enabled() ? available : null;
+        this.cutoffs = cutoffs.getIfAvailable();
+        if (this.verifier != null && this.cutoffs == null) {
+            throw new IllegalStateException("Owner tokens are enabled but no session cutoff (revocation) lookup is available");
+        }
+    }
+
+    /** Test construction with an injected cutoff lookup. */
+    OwnerlessTaskMissionHttpFilter(OwnerTokenVerifier verifier, SessionCutoffLookup cutoffs) {
+        this.verifier = verifier;
+        this.cutoffs = cutoffs;
     }
 
     static boolean isProtected(String path) {
@@ -78,7 +93,15 @@ public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
         if (isProtected(request.getServletPath())
                 || isProtected(request.getPathInfo())
                 || isProtected(contextRelative)) {
-            OwnerTokenVerifier.VerifiedOwner owner = verifiedOwner(request);
+            final OwnerTokenVerifier.VerifiedOwner owner;
+            try {
+                owner = verifiedOwner(request);
+            } catch (CutoffUnavailableException unavailable) {
+                response.setHeader("Cache-Control", "no-store");
+                response.setHeader("X-Content-Type-Options", "nosniff");
+                response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                return;
+            }
             Long ownerUid = owner == null ? null : owner.uid();
             if (ownerUid == null) {
                 response.setHeader("Cache-Control", "no-store");
@@ -107,8 +130,31 @@ public final class OwnerlessTaskMissionHttpFilter extends OncePerRequestFilter {
         }
         String required = "GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())
             ? "orchestrator:read" : "orchestrator:write";
-        return verifier.verify(header.substring("Bearer ".length()).trim())
-            .filter(owner -> owner.scopes().contains(required))
+        OwnerTokenVerifier.VerifiedOwner owner = verifier.verify(header.substring("Bearer ".length()).trim())
             .orElse(null);
+        if (owner == null) {
+            return null;
+        }
+        // Instant logout, decided as soon as the token is verified (same order
+        // as the platform services): only signature-verified tokens cost a
+        // lookup; nothing is cached; any failure denies (fail closed).
+        if (cutoffs != null) {
+            final long notBefore;
+            try {
+                notBefore = cutoffs.notBefore(owner.uid());
+            } catch (Exception lookupUnavailable) {
+                throw new CutoffUnavailableException();
+            }
+            if (owner.issuedAt() < notBefore) {
+                return null;
+            }
+        }
+        return owner.scopes().contains(required) ? owner : null;
+    }
+
+    private static final class CutoffUnavailableException extends RuntimeException {
+        CutoffUnavailableException() {
+            super("session cutoff unavailable", null, false, false);
+        }
     }
 }
