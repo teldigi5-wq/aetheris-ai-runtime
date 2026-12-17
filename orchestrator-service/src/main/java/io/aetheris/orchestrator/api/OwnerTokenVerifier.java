@@ -60,9 +60,15 @@ public class OwnerTokenVerifier {
     private static final Pattern PLACEHOLDER = Pattern.compile("(?i)(change-me|test-only|ci-secret|example|placeholder)");
 
     /** A verified account and the scopes signed into its token. */
-    public record VerifiedOwner(long uid, Set<String> scopes, Long organization, String organizationRole) {
+    public record VerifiedOwner(long uid, Set<String> scopes, Long organization, String organizationRole,
+                                long issuedAt) {
+        // Test convenience: unknown issue time (0) is never earlier than a cutoff.
         public VerifiedOwner(long uid, Set<String> scopes) {
-            this(uid, scopes, null, null);
+            this(uid, scopes, null, null, 0L);
+        }
+
+        public VerifiedOwner(long uid, Set<String> scopes, Long organization, String organizationRole) {
+            this(uid, scopes, organization, organizationRole, 0L);
         }
     }
 
@@ -250,13 +256,15 @@ public class OwnerTokenVerifier {
         Object org = claims.get("org");
         Object orgRole = claims.get("orgRole");
         if (org == null && orgRole == null) {
-            return Optional.of(new VerifiedOwner(verifiedUid, scopes));
+            return Optional.of(new VerifiedOwner(verifiedUid, scopes, null, null,
+                issued.toInstant().getEpochSecond()));
         }
         long organization = org instanceof Integer i ? i.longValue() : org instanceof Long l ? l : -1L;
         if (organization <= 0 || !(orgRole instanceof String role) || !ORG_ROLES.contains(role)) {
             return Optional.empty();
         }
-        return Optional.of(new VerifiedOwner(verifiedUid, scopes, organization, role));
+        return Optional.of(new VerifiedOwner(verifiedUid, scopes, organization, role,
+            issued.toInstant().getEpochSecond()));
     }
 
     private static PublicKey rsa(String base64) {

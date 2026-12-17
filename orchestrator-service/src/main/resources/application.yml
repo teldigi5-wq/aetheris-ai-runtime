@@ -4,6 +4,14 @@ server:
 spring:
   application:
     name: orchestrator-service
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      password: ${SPRING_DATA_REDIS_PASSWORD:}
+      # Bounds the logout-cutoff lookup on every task/mission request (fail closed).
+      timeout: 500ms
+      connect-timeout: 500ms
 
 management:
   endpoints:
