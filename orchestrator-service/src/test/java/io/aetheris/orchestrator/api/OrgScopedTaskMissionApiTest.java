@@ -99,6 +99,71 @@ class OrgScopedTaskMissionApiTest {
     }
 
     @Test
+    void projectIsANarrowingLabelAndNeverWidensAccess() throws Exception {
+        String alice = token(5401L, 77L, "MEMBER");
+        String bob = token(5402L, 77L, "MEMBER");
+        String carol = token(5403L, 88L, "OWNER");
+
+        JsonNode red = json.readTree(createTask(alice, "red", 5L).getResponse().getContentAsString());
+        String redId = red.get("id").asText();
+        assertEquals(5L, red.get("projectId").asLong());
+        String blueId = json.readTree(createTask(alice, "blue", 6L).getResponse().getContentAsString()).get("id").asText();
+        JsonNode none = json.readTree(createTask(alice, "none", null).getResponse().getContentAsString());
+        assertTrue(none.get("projectId") == null || none.get("projectId").isNull());
+        String noneId = none.get("id").asText();
+        // Same project number in another organization: a different tenant, never mixed in.
+        String otherOrgId = json.readTree(createTask(carol, "other org", 5L).getResponse().getContentAsString()).get("id").asText();
+
+        List<String> inProject = ids(call(get("/api/orchestrator/tasks").param("projectId", "5"), bob, 200));
+        assertTrue(inProject.contains(redId));
+        assertFalse(inProject.contains(blueId));
+        assertFalse(inProject.contains(noneId));
+        assertFalse(inProject.contains(otherOrgId));
+
+        List<String> everything = ids(call(get("/api/orchestrator/tasks"), bob, 200));
+        assertTrue(everything.containsAll(List.of(redId, blueId, noneId)));
+        assertFalse(everything.contains(otherOrgId));
+
+        // The filter cannot be used to reach another organization's tasks.
+        assertFalse(ids(call(get("/api/orchestrator/tasks").param("projectId", "5"), carol, 200)).contains(redId));
+        call(get("/api/orchestrator/tasks/" + redId), carol, 404);
+        // A member of the same organization may still read by id, as before.
+        call(get("/api/orchestrator/tasks/" + redId), bob, 200);
+    }
+
+    @Test
+    void invalidProjectIdsAreRejected() throws Exception {
+        String alice = token(5411L, 77L, "MEMBER");
+        for (String bad : List.of("0", "-3")) {
+            call(post("/api/orchestrator/tasks").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"t\",\"command\":\"c\",\"projectId\":" + bad + "}"), alice, 400);
+        }
+        call(get("/api/orchestrator/tasks").param("projectId", "abc"), alice, 400);
+        call(get("/api/orchestrator/tasks").param("projectId", "0"), alice, 400);
+        // A token without an organization has no tenant to scope a project under.
+        call(post("/api/orchestrator/tasks").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"title\":\"t\",\"command\":\"c\",\"projectId\":5}"), tokenWithoutOrg(5412L), 400);
+    }
+
+    private MvcResult createTask(String bearer, String title, Long projectId) throws Exception {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("title", title);
+        body.put("command", "noop");
+        if (projectId != null) body.put("projectId", projectId);
+        return call(post("/api/orchestrator/tasks").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(body)), bearer, 200);
+    }
+
+    private static String tokenWithoutOrg(long uid) {
+        Instant now = Instant.now();
+        return Jwts.builder().issuer("aetheris-identity").audience().add("aetheris-api").and()
+            .subject("user" + uid + "@example.invalid").claim("uid", uid)
+            .claim("scopes", List.of("orchestrator:read", "orchestrator:write"))
+            .issuedAt(Date.from(now)).expiration(Date.from(now.plusSeconds(600)))
+            .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
+    }
+
+    @Test
     void malformedOrganizationClaimsAreDenied() throws Exception {
         call(get("/api/orchestrator/tasks"), token(5301L, 77L, "SUPERUSER"), 404);
         call(get("/api/orchestrator/tasks"), token(5301L, -1L, "MEMBER"), 404);
