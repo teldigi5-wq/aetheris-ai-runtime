@@ -51,7 +51,7 @@ public class TaskService {
     public TaskEntity createFor(CreateTaskRequest request, Caller caller) {
         OperationMode mode = request.mode() == null ? OperationMode.BALANCED : request.mode();
         TaskEntity task = new TaskEntity(UUID.randomUUID(), request.title(), request.command(), mode);
-        task.bindVerifiedOwner(caller.uid(), caller.tenantKey());
+        task.bindVerifiedOwner(caller.uid(), caller.tenantKey(), projectKey(request.projectId(), caller));
         TaskEntity saved = repository.save(task);
         eventStream.publish(event(saved, null, "Task queued", Map.of("mode", mode.name())));
         return saved;
@@ -83,6 +83,21 @@ public class TaskService {
         if (caller.tenantKey() == null) return recentOwned(caller.uid());
         return repository.findVisibleInTenant(caller.uid(), caller.tenantKey(),
             org.springframework.data.domain.PageRequest.of(0, 50));
+    }
+
+    /** Organization tasks labelled with one project; the label never widens visibility. */
+    public List<TaskEntity> recentVisible(Caller caller, Long projectId) {
+        if (projectId == null) return recentVisible(caller);
+        String key = projectKey(projectId, caller);
+        return repository.findVisibleInTenantProject(caller.tenantKey(), key,
+            org.springframework.data.domain.PageRequest.of(0, 50));
+    }
+
+    private static String projectKey(Long projectId, Caller caller) {
+        if (projectId == null) return null;
+        if (projectId <= 0) throw new IllegalArgumentException("Invalid project id");
+        if (caller.tenantKey() == null) throw new IllegalArgumentException("A project needs an organization");
+        return "project:" + projectId;
     }
 
     public TaskEntity getVisible(UUID id, Caller caller) {

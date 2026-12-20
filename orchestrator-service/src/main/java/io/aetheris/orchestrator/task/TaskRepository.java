@@ -52,6 +52,17 @@ public interface TaskRepository extends JpaRepository<TaskEntity, UUID> {
                                          @org.springframework.data.repository.query.Param("tenant") String tenant,
                                          org.springframework.data.domain.Pageable page);
 
+    /** Project label inside one organization; never matches tasks of another tenant. */
+    @org.springframework.data.jpa.repository.Query("""
+            select t from TaskEntity t
+             where t.ownerVerifiedAt is not null
+               and t.ownerTenantKey = :tenant and t.ownerProjectKey = :project
+             order by t.updatedAt desc
+            """)
+    List<TaskEntity> findVisibleInTenantProject(@org.springframework.data.repository.query.Param("tenant") String tenant,
+                                                @org.springframework.data.repository.query.Param("project") String project,
+                                                org.springframework.data.domain.Pageable page);
+
     @org.springframework.data.jpa.repository.Query("""
             select t from TaskEntity t
              where t.id = :id and t.ownerVerifiedAt is not null
