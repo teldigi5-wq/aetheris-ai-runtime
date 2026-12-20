@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -40,8 +41,8 @@ public class TaskController {
     }
 
     @GetMapping
-    public List<TaskEntity> recent(HttpServletRequest http) {
-        return tasks.recentVisible(VerifiedOwner.caller(http));
+    public List<TaskEntity> recent(@RequestParam(required = false) Long projectId, HttpServletRequest http) {
+        return tasks.recentVisible(VerifiedOwner.caller(http), projectId);
     }
 
     @GetMapping("/{id}")

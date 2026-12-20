@@ -108,7 +108,7 @@ class TaskOwnerScopedRepositoryIntegrationTest {
     @Test
     void ownerFieldsAreNeverUpdatableAndHaveNoPublicMutators() {
         // Issue #23 practical scope + tenancy: uid, verification time and tenant
-        // key are written once at creation from a verified token; project stays database-origin.
+        // key and project key are written once at creation from a verified token.
         for (String fieldName : List.of("ownerIdentityUid", "ownerTenantKey",
                 "ownerProjectKey", "ownerVerifiedAt")) {
             Field field;
@@ -116,13 +116,37 @@ class TaskOwnerScopedRepositoryIntegrationTest {
             catch (NoSuchFieldException error) { throw new AssertionError(error); }
             Column column = field.getAnnotation(Column.class);
             assertThat(column).isNotNull();
-            boolean writeOnce = !fieldName.equals("ownerProjectKey"); // tenant key: org:<id> since tenancy PR 2
-            assertThat(column.insertable()).isEqualTo(writeOnce);
+            // tenant key (org:<id>) since tenancy PR 2, project key (project:<id>) since tenancy PR 4:
+            // all four are written once at creation and never updated.
+            assertThat(column.insertable()).isTrue();
             assertThat(column.updatable()).isFalse();
             assertThatThrownBy(() -> TaskEntity.class.getMethod(
                 "set" + Character.toUpperCase(fieldName.charAt(0)) + fieldName.substring(1),
                 field.getType())).isInstanceOf(NoSuchMethodException.class);
         }
+    }
+
+    @Test
+    void projectKeyIsBoundOnceAndMustLookLikeAProjectId() throws Exception {
+        java.lang.reflect.Method bind = TaskEntity.class.getDeclaredMethod(
+            "bindVerifiedOwner", long.class, String.class, String.class);
+        assertThat(java.lang.reflect.Modifier.isPublic(bind.getModifiers())).isFalse();
+        for (String bad : List.of("project:0", "project:-1", "project:", "red", "project:1 ", "org:5", "project:01")) {
+            TaskEntity task = new TaskEntity(java.util.UUID.randomUUID(), "t", "c",
+                io.aetheris.orchestrator.policy.OperationMode.BALANCED);
+            assertThatThrownBy(() -> task.bindVerifiedOwner(42L, "org:5", bad))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        TaskEntity noTenant = new TaskEntity(java.util.UUID.randomUUID(), "t", "c",
+            io.aetheris.orchestrator.policy.OperationMode.BALANCED);
+        assertThatThrownBy(() -> noTenant.bindVerifiedOwner(42L, null, "project:5"))
+            .isInstanceOf(IllegalArgumentException.class);
+        TaskEntity task = new TaskEntity(java.util.UUID.randomUUID(), "t", "c",
+            io.aetheris.orchestrator.policy.OperationMode.BALANCED);
+        task.bindVerifiedOwner(42L, "org:5", "project:5");
+        assertThat(task.getProjectId()).isEqualTo(5L);
+        assertThatThrownBy(() -> task.bindVerifiedOwner(42L, "org:5", "project:6"))
+            .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
