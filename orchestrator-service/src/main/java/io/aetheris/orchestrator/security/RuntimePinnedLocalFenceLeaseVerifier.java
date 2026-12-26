@@ -87,11 +87,12 @@ public final class RuntimePinnedLocalFenceLeaseVerifier {
      */
     public VerifiedLease verifySignedLease(String jwt) {
         if (jwt == null || jwt.isEmpty() || jwt.length() > 4096
-                || !jwt.equals(jwt.strip()) || jwt.indexOf(' ') >= 0) {
+                || !jwt.equals(jwt.strip()) || jwt.indexOf(' ') >= 0
+                || !JwtParserHardening.isCompactJws(jwt)) {
             throw new IllegalArgumentException("Invalid fence lease envelope");
         }
         try {
-            var signed = Jwts.parser().verifyWith(trustedKey).build()
+            var signed = JwtParserHardening.refuseCompression(Jwts.parser().verifyWith(trustedKey)).build()
                 .parseSignedClaims(jwt);
             if (!"RS256".equals(signed.getHeader().getAlgorithm())
                     || !expectedKid.equals(signed.getHeader().getKeyId())) {
