@@ -5,6 +5,7 @@ import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import io.aetheris.orchestrator.security.JwtParserHardening;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -176,7 +177,8 @@ public class OwnerTokenVerifier {
     }
 
     public Optional<VerifiedOwner> verify(String compactToken) {
-        if (!enabled() || compactToken == null || compactToken.isBlank()) {
+        if (!enabled() || compactToken == null || compactToken.isBlank()
+                || !JwtParserHardening.isCompactJws(compactToken)) {
             return Optional.empty();
         }
         try {
@@ -215,7 +217,7 @@ public class OwnerTokenVerifier {
         } else {
             builder.verifyWith((PublicKey) key);
         }
-        return builder.build().parseSignedClaims(token);
+        return JwtParserHardening.refuseCompression(builder).build().parseSignedClaims(token);
     }
 
     private Optional<VerifiedOwner> owner(Claims claims, Instant now) {

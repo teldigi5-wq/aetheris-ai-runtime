@@ -173,13 +173,14 @@ public final class RuntimePinnedPrincipalVerifier {
             throw new IllegalArgumentException("Invalid bearer envelope");
         }
         String token = authorizationHeader.substring(7);
-        if (token.isEmpty() || !token.equals(token.strip())) {
+        if (token.isEmpty() || !token.equals(token.strip())
+                || !JwtParserHardening.isCompactJws(token)) {
             throw new IllegalArgumentException("Invalid bearer token");
         }
         try {
             // Key is operator-pinned, never obtained from kid/jku/jwks or URL.
             // The signed claims are inspected only after cryptographic verification.
-            var signed = Jwts.parser().verifyWith(trustedKey).build()
+            var signed = JwtParserHardening.refuseCompression(Jwts.parser().verifyWith(trustedKey)).build()
                 .parseSignedClaims(token);
             if (!"RS256".equals(signed.getHeader().getAlgorithm())
                     || !expectedKid.equals(signed.getHeader().getKeyId())) {
